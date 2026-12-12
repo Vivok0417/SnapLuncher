@@ -53,7 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -93,8 +95,13 @@ fun SnapeLauncherScreen() {
     var currentTime by remember { mutableStateOf("") }
     var currentDate by remember { mutableStateOf("") }
     var isLumosOn by remember { mutableStateOf(false) }
+    var installedApps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
 
-    val installedApps = remember { loadInstalledApps(context) }
+    LaunchedEffect(Unit) {
+        installedApps = withContext(Dispatchers.IO) {
+            loadInstalledApps(context)
+        }
+    }
 
     LaunchedEffect(Unit) {
         val timeFmt = SimpleDateFormat("HH:mm", Locale("tr", "TR"))
@@ -116,7 +123,7 @@ fun SnapeLauncherScreen() {
     val shortcuts = remember {
         listOf(
             QuickShortcut("Telefon", "ic_mirror", Icons.Rounded.AutoAwesome) { ctx, _ ->
-                ctx.startActivity(Intent(Intent.ACTION_DIAL))
+                safeStartActivity(ctx, Intent(Intent.ACTION_DIAL))
             },
             QuickShortcut("Mesajlar", "ic_scroll", Icons.Rounded.HistoryEdu) { ctx, apps ->
                 launchMatchingApp(ctx, apps, listOf("mms", "messaging", "messages"))
@@ -125,17 +132,13 @@ fun SnapeLauncherScreen() {
                 launchMatchingApp(ctx, apps, listOf("com.whatsapp"))
             },
             QuickShortcut("Kamera", "ic_camera", Icons.Rounded.CameraAlt) { ctx, _ ->
-                try {
-                    ctx.startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
-                } catch (_: Exception) {
-                    Toast.makeText(ctx, "Kamera açılamadı", Toast.LENGTH_SHORT).show()
-                }
+                safeStartActivity(ctx, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
             },
             QuickShortcut("Galeri", "ic_patronus", Icons.Rounded.PhotoLibrary) { ctx, apps ->
                 launchMatchingApp(ctx, apps, listOf("gallery", "photos", "miui.gallery"))
             },
             QuickShortcut("Ayarlar", "ic_settings", Icons.Rounded.Settings) { ctx, _ ->
-                ctx.startActivity(Intent(Settings.ACTION_SETTINGS))
+                safeStartActivity(ctx, Intent(Settings.ACTION_SETTINGS))
             },
             QuickShortcut("Tarayıcı", "ic_compass", Icons.Rounded.Explore) { ctx, apps ->
                 launchMatchingApp(ctx, apps, listOf("chrome", "browser", "opera", "firefox"))
@@ -230,17 +233,20 @@ fun SnapeLauncherScreen() {
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    items(shortcuts) { item ->
-                        SnapeIconTile(item = item) {
-                            item.action(context, installedApps)
+                shortcuts.chunked(4).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        rowItems.forEach { item ->
+                            SnapeIconTile(
+                                item = item,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                item.action(context, installedApps)
+                            }
                         }
                     }
                 }
@@ -324,7 +330,11 @@ fun SnapeLauncherScreen() {
 }
 
 @Composable
-fun SnapeIconTile(item: QuickShortcut, onClick: () -> Unit) {
+fun SnapeIconTile(
+    item: QuickShortcut,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     val context = LocalContext.current
     val resId = remember(item.drawableName) {
         context.resources.getIdentifier(item.drawableName, "drawable", context.packageName)
@@ -332,7 +342,7 @@ fun SnapeIconTile(item: QuickShortcut, onClick: () -> Unit) {
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .padding(4.dp)
@@ -381,7 +391,7 @@ fun PotionControlOverlay(
 ) {
     val context = LocalContext.current
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val maxVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
+    val maxVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var currentVol by remember {
         mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat())
     }
@@ -426,10 +436,10 @@ fun PotionControlOverlay(
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 PotionToggleChip("Wi-Fi", Icons.Rounded.Wifi) {
-                    context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                    safeStartActivity(context, Intent(Settings.ACTION_WIFI_SETTINGS))
                 }
                 PotionToggleChip("Bluetooth", Icons.Rounded.Bluetooth) {
-                    context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                    safeStartActivity(context, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                 }
                 PotionToggleChip(
                     if (isLumosOn) "Lumos Açık" else "Lumos",
@@ -438,7 +448,7 @@ fun PotionControlOverlay(
                     onClick = onToggleLumos
                 )
                 PotionToggleChip("Ayarlar", Icons.Rounded.Settings) {
-                    context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                    safeStartActivity(context, Intent(Settings.ACTION_SETTINGS))
                 }
             }
 
@@ -531,4 +541,113 @@ fun AllAppsDrawer(
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
-            verticalArrangement = Arrangement.spac
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            items(filtered, key = { it.packageName }) { app ->
+                val bmp = remember(app.packageName) {
+                    runCatching { app.icon.toBitmap(96, 96).asImageBitmap() }.getOrNull()
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            val launch = context.packageManager.getLaunchIntentForPackage(app.packageName)
+                            if (launch != null) safeStartActivity(context, launch)
+                        }
+                        .padding(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(EmeraldDark)
+                            .border(1.dp, EmeraldGlow.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = app.label,
+                                modifier = Modifier.size(40.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Apps,
+                                contentDescription = app.label,
+                                tint = EmeraldGlow,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = app.label,
+                        fontSize = 11.sp,
+                        color = Color(0xFFDCE7E2),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun loadInstalledApps(context: Context): List<AppEntry> {
+    val pm = context.packageManager
+    val intent = Intent(Intent.ACTION_MAIN, null).apply {
+        addCategory(Intent.CATEGORY_LAUNCHER)
+    }
+    return pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+        .filter { it.activityInfo.packageName != context.packageName }
+        .distinctBy { it.activityInfo.packageName }
+        .map {
+            AppEntry(
+                label = it.loadLabel(pm).toString(),
+                packageName = it.activityInfo.packageName,
+                icon = it.loadIcon(pm)
+            )
+        }
+        .sortedBy { it.label.lowercase(Locale.getDefault()) }
+}
+
+private fun launchMatchingApp(context: Context, apps: List<AppEntry>, keywords: List<String>) {
+    val found = apps.firstOrNull { app ->
+        keywords.any { key -> app.packageName.contains(key, ignoreCase = true) }
+    }
+    if (found != null) {
+        val launch = context.packageManager.getLaunchIntentForPackage(found.packageName)
+        if (launch != null) {
+            safeStartActivity(context, launch)
+            return
+        }
+    }
+    Toast.makeText(context, "Uygulama bulunamadı", Toast.LENGTH_SHORT).show()
+}
+
+private fun safeStartActivity(context: Context, intent: Intent) {
+    try {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Uygulama açılamadı", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun toggleFlashlight(context: Context, turnOn: Boolean): Boolean {
+    return try {
+        val camManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val cameraId = camManager.cameraIdList.firstOrNull() ?: return false
+        camManager.setTorchMode(cameraId, turnOn)
+        turnOn
+    } catch (_: Exception) {
+        Toast.makeText(context, "Fener kontrol edilemedi", Toast.LENGTH_SHORT).show()
+        false
+    }
+}
